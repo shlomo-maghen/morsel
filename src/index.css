@@ -75,7 +75,8 @@ select {
 }
 
 .top-bar--floating {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: 'left center depth right';
   position: fixed;
   top: 0;
   left: 0;
@@ -87,6 +88,25 @@ select {
 
 .top-bar--floating > * {
   pointer-events: auto;
+}
+
+.top-bar--floating > .top-bar__left {
+  grid-area: left;
+}
+
+.top-bar--floating > .top-bar__center {
+  grid-area: center;
+}
+
+.top-bar--floating > .top-bar__depth {
+  grid-area: depth;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.top-bar--floating > .top-bar__right {
+  grid-area: right;
 }
 
 .top-bar__left {
@@ -1276,6 +1296,20 @@ select {
     padding: 12px 14px;
   }
 
+  .top-bar--floating {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'left center right'
+      'depth depth depth';
+    row-gap: 8px;
+    padding: 10px 14px 12px;
+    background: linear-gradient(to bottom, var(--bg) 74%, transparent);
+  }
+
+  .top-bar--floating > .top-bar__depth {
+    justify-self: center;
+  }
+
   .wiki-link__label {
     display: none;
   }
@@ -1284,16 +1318,12 @@ select {
     display: none;
   }
 
-  .depth-picker--compact {
-    display: none;
-  }
-
   .nav-controls {
     display: none;
   }
 
   .morsel-slide {
-    padding: 84px 20px 72px;
+    padding: 116px 20px 76px;
   }
 
   .related-grid {

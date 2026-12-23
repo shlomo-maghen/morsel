@@ -1,5 +1,6 @@
 import express from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -17,9 +18,26 @@ import {
   WikipediaNotFoundError,
 } from './wikipedia.js';
 
+function parseHostArg(argv: string[]): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--host') {
+      const next = argv[i + 1];
+      if (next && !next.startsWith('-')) {
+        return next.trim() || '0.0.0.0';
+      }
+      return '0.0.0.0';
+    }
+    if (arg.startsWith('--host=')) {
+      return arg.slice('--host='.length).trim() || '0.0.0.0';
+    }
+  }
+  return undefined;
+}
+
 const app = express();
 app.disable('x-powered-by');
-const HOST = process.env.HOST || 'localhost';
+const HOST = parseHostArg(process.argv.slice(2)) || process.env.HOST || 'localhost';
 const PORT = Number(process.env.PORT || 3001);
 const IS_LOOPBACK_HOST = HOST === '127.0.0.1' || HOST === 'localhost' || HOST === '::1';
 
@@ -391,4 +409,13 @@ if (fs.existsSync(distDir)) {
 
 app.listen(PORT, HOST, () => {
   console.log(`Morsel API server listening on http://${HOST}:${PORT}`);
+  if (HOST === '0.0.0.0' || HOST === '::') {
+    for (const addrs of Object.values(os.networkInterfaces())) {
+      for (const addr of addrs ?? []) {
+        if (addr.family === 'IPv4' && !addr.internal) {
+          console.log(`  Network: http://${addr.address}:${PORT}`);
+        }
+      }
+    }
+  }
 });

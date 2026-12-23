@@ -66,6 +66,14 @@ npm start
 
 Then open [http://localhost:3001](http://localhost:3001).
 
+To expose the server on your local network (e.g., to access Morsel from a phone):
+
+```bash
+npm start -- --host
+# or specify an address explicitly:
+npm start -- --host 0.0.0.0
+```
+
 ## Controls
 
 | Action | Control |

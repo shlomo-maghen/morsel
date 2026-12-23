@@ -139,19 +139,22 @@ const parsedMaxCtx = Number(process.env.MORSEL_MAX_CTX);
 const MAX_NUM_CTX =
   Number.isFinite(parsedMaxCtx) && parsedMaxCtx >= 4096 ? Math.floor(parsedMaxCtx) : 32768;
 const MAX_HISTORY_TURN_CHARS = 2000;
+// Fixed headroom shared across lesson depths and follow-ups so `boundedArticle` and `num_ctx`
+// stay identical per article, letting Ollama (and cloud APIs) reuse the cached article prefix.
+const SHARED_HEADROOM_TOKENS = 3072;
 
-function computeNumCtx(totalChars: number, outputReserve: number, modelMaxCtx?: number): number {
+function computeNumCtx(totalChars: number, reserveTokens: number, modelMaxCtx?: number): number {
   // Conservative char-to-token ratio (~3.2 chars/token) so the article fits without silent truncation
   const estimatedInputTokens = Math.ceil(totalChars / 3.2);
-  const needed = estimatedInputTokens + outputReserve;
+  const needed = estimatedInputTokens + reserveTokens;
   const rounded = Math.max(4096, Math.ceil(needed / 2048) * 2048);
   const effectiveMax = modelMaxCtx ? Math.min(modelMaxCtx, MAX_NUM_CTX) : MAX_NUM_CTX;
   return Math.min(rounded, effectiveMax);
 }
 
-function capArticleContent(content: string, outputReserve: number, modelMaxCtx?: number): string {
+function capArticleContent(content: string, modelMaxCtx?: number): string {
   const effectiveMax = modelMaxCtx ? Math.min(modelMaxCtx, MAX_NUM_CTX) : MAX_NUM_CTX;
-  const budgetTokens = Math.max(1500, effectiveMax - outputReserve - 1500);
+  const budgetTokens = Math.max(1500, effectiveMax - SHARED_HEADROOM_TOKENS);
   const maxChars = Math.floor(budgetTokens * 3.0);
   if (content.length <= maxChars) return content;
   return `${content.slice(0, maxChars).trimEnd()}\n\n[Article truncated to fit local model context window.]`;
@@ -164,10 +167,18 @@ export function parseLessonDepth(raw: unknown): LessonDepth {
   return 'medium';
 }
 
-function buildSystemPrompt(config: DepthConfig): string {
-  return `You are Morsel, an exceptionally clear, warm, and accurate teacher who explains topics one crisp sentence at a time.
+function buildArticleSystemPrompt(articleTitle: string, boundedArticle: string): string {
+  return `You are Morsel, an exceptionally clear, warm, and accurate teacher.
+Base every response strictly on the Wikipedia article provided below. If the article does not contain enough information to answer a question, say so briefly and honestly rather than guessing.
+Write in natural plain prose without heavy markdown formatting or filler openings like "Great question!".
 
-Transform the provided Wikipedia article into ${config.minMorsels} to ${config.maxMorsels} standalone teaching sentences ("morsels") arranged in a natural learning progression.
+Wikipedia article ("${articleTitle}"):
+${boundedArticle}`;
+}
+
+function buildLessonUserPrompt(topic: string, articleTitle: string, config: DepthConfig): string {
+  return `Task: Transform the Wikipedia article "${articleTitle}" into ${config.minMorsels} to ${config.maxMorsels} standalone teaching sentences ("morsels") arranged in a natural learning progression.
+The learner asked: "${topic}"
 Depth target (${config.label}): ${config.guidance}
 
 Strict formatting rules:
@@ -308,22 +319,15 @@ export async function streamMorselsFromOllama(options: StreamMorselsOptions): Pr
   const depthConfig = DEPTH_CONFIGS[depth];
 
   const modelMaxCtx = await getModelMaxContext(model, signal);
-  const boundedArticle = capArticleContent(articleContent, depthConfig.outputReserveTokens, modelMaxCtx);
+  const boundedArticle = capArticleContent(articleContent, modelMaxCtx);
 
-  const systemPrompt = buildSystemPrompt(depthConfig);
-  const userPrompt = `The learner asked: "${topic}"
-Wikipedia article: "${articleTitle}"
-Requested depth: ${depthConfig.label} (${depthConfig.minMorsels} to ${depthConfig.maxMorsels} sentences)
+  const systemPrompt = buildArticleSystemPrompt(articleTitle, boundedArticle);
+  const userPrompt = buildLessonUserPrompt(topic, articleTitle, depthConfig);
 
-Article text:
-${boundedArticle}
-
-Write ${depthConfig.minMorsels} to ${depthConfig.maxMorsels} progressive single-sentence morsels, one sentence per line.`;
-
-  const numCtx = computeNumCtx(
-    systemPrompt.length + userPrompt.length,
-    depthConfig.outputReserveTokens,
-    modelMaxCtx,
+  const baseArticleNumCtx = computeNumCtx(systemPrompt.length, SHARED_HEADROOM_TOKENS, modelMaxCtx);
+  const numCtx = Math.max(
+    baseArticleNumCtx,
+    computeNumCtx(systemPrompt.length + userPrompt.length, depthConfig.outputReserveTokens, modelMaxCtx),
   );
 
   const basePayload = {
@@ -493,27 +497,19 @@ export async function streamFollowUpFromOllama(options: StreamFollowUpOptions): 
   } = options;
 
   const modelMaxCtx = await getModelMaxContext(model, signal);
-  const boundedArticle = capArticleContent(articleContent, 1024, modelMaxCtx);
+  const boundedArticle = capArticleContent(articleContent, modelMaxCtx);
 
-  const systemPrompt = `You are Morsel, a clear, warm, and accurate teacher answering follow-up questions about the Wikipedia article "${articleTitle}".
-
-Rules:
-- Base your answer strictly on the provided Wikipedia article below.
-- If the article does not contain enough information to answer, say so briefly and honestly rather than guessing.
-- Keep your answer crisp, clear, and easy to digest (typically 2 to 4 short sentences, or a brief paragraph when more detail is asked for).
-- Write in natural plain prose without heavy markdown formatting or filler openings like "Great question!".
-
-Wikipedia article ("${articleTitle}"):
-${boundedArticle}`;
+  const systemPrompt = buildArticleSystemPrompt(articleTitle, boundedArticle);
 
   const recentHistory = history
     .filter((t) => (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.trim())
     .slice(-8)
     .map((t) => ({ role: t.role, content: t.content.trim().slice(0, MAX_HISTORY_TURN_CHARS) }));
 
-  const currentUserMessage = morselText
-    ? `[Currently viewing morsel ${morselIndex !== undefined ? `#${morselIndex + 1}` : ''}: "${morselText}"]\n\nQuestion: ${question}`
-    : question;
+  const morselContext = morselText
+    ? `[Currently viewing morsel ${morselIndex !== undefined ? `#${morselIndex + 1}` : ''}: "${morselText}"]\n\n`
+    : '';
+  const currentUserMessage = `${morselContext}Question: ${question}\n\nKeep your answer crisp, clear, and easy to digest (typically 2 to 4 short sentences, or a brief paragraph when more detail is asked for).`;
 
   const messages = [
     { role: 'system', content: systemPrompt },
@@ -521,8 +517,9 @@ ${boundedArticle}`;
     { role: 'user', content: currentUserMessage },
   ];
 
+  const baseArticleNumCtx = computeNumCtx(systemPrompt.length, SHARED_HEADROOM_TOKENS, modelMaxCtx);
   const totalChars = messages.reduce((sum, m) => sum + m.content.length, 0);
-  const numCtx = computeNumCtx(totalChars, 1024, modelMaxCtx);
+  const numCtx = Math.max(baseArticleNumCtx, computeNumCtx(totalChars, 1024, modelMaxCtx));
 
   const basePayload = {
     model,

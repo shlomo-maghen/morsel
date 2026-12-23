@@ -281,13 +281,16 @@ export function MorselFeed({
           )}
         </div>
 
+        <div className="top-bar__depth">
+          <DepthPicker value={depth} onChange={onSelectDepth} compact />
+        </div>
+
         <div className="top-bar__right">
           {counterText && (
             <span className="counter-pill" aria-live="polite">
               {counterText}
             </span>
           )}
-          <DepthPicker value={depth} onChange={onSelectDepth} compact />
           <ModelPicker
             health={health}
             selectedModel={selectedModel}
