@@ -1,8 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import type { LessonDepth, OllamaHealth, ViewMode } from '../types';
+import type { AIProvider, LessonDepth, ProviderHealth } from '../types';
 import { DEPTH_OPTIONS, DepthPicker } from './DepthPicker';
 import { ModelPicker } from './ModelPicker';
-import { VIEW_MODE_OPTIONS, ViewModePicker } from './ViewModePicker';
 
 const SUGGESTED_TOPICS = [
   'Octopus intelligence',
@@ -13,13 +12,15 @@ const SUGGESTED_TOPICS = [
 ];
 
 interface HomeViewProps {
-  health: OllamaHealth | null;
+  provider: AIProvider;
+  onSelectProvider: (provider: AIProvider) => void;
+  health: ProviderHealth | null;
   selectedModel: string;
   onSelectModel: (model: string) => void;
+  openRouterApiKey: string;
+  onSaveOpenRouterConfig: (apiKey: string, customModel?: string) => void;
   depth: LessonDepth;
   onSelectDepth: (depth: LessonDepth) => void;
-  viewMode: ViewMode;
-  onSelectViewMode: (mode: ViewMode) => void;
   onRefreshHealth: () => void;
   onSubmitTopic: (topic: string) => void;
   theme: 'light' | 'dark';
@@ -27,13 +28,15 @@ interface HomeViewProps {
 }
 
 export function HomeView({
+  provider,
+  onSelectProvider,
   health,
   selectedModel,
   onSelectModel,
+  openRouterApiKey,
+  onSaveOpenRouterConfig,
   depth,
   onSelectDepth,
-  viewMode,
-  onSelectViewMode,
   onRefreshHealth,
   onSubmitTopic,
   theme,
@@ -42,7 +45,6 @@ export function HomeView({
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const currentDepthMeta = DEPTH_OPTIONS.find((d) => d.value === depth);
-  const currentModeMeta = VIEW_MODE_OPTIONS.find((m) => m.value === viewMode);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -55,7 +57,9 @@ export function HomeView({
     onSubmitTopic(trimmed);
   };
 
-  const canSubmit = query.trim().length > 0 && (health?.connected ?? true);
+  const providerMatchesHealth = health !== null && health.provider === provider;
+  const isConnected = providerMatchesHealth ? health.connected : false;
+  const canSubmit = query.trim().length > 0 && (providerMatchesHealth ? health.connected : true);
 
   return (
     <div className="home-screen">
@@ -63,9 +67,13 @@ export function HomeView({
         <div className="brand">morsel</div>
         <div className="top-bar__right">
           <ModelPicker
+            provider={provider}
+            onSelectProvider={onSelectProvider}
             health={health}
             selectedModel={selectedModel}
             onSelectModel={onSelectModel}
+            openRouterApiKey={openRouterApiKey}
+            onSaveOpenRouterConfig={onSaveOpenRouterConfig}
             onRefresh={onRefreshHealth}
           />
           <button
@@ -84,7 +92,9 @@ export function HomeView({
         <div className="home-card">
           <h1 className="home-title">What do you want to learn?</h1>
           <p className="home-subtitle">
-            One sentence at a time, distilled from Wikipedia by your local model.
+            {provider === 'openrouter'
+              ? 'One sentence at a time, distilled from Wikipedia with OpenRouter.'
+              : 'One sentence at a time, distilled from Wikipedia by your local model.'}
           </p>
 
           <form className="topic-form" onSubmit={handleSubmit}>
@@ -105,22 +115,16 @@ export function HomeView({
           </form>
 
           <div className="depth-row">
-            <div className="home-controls-row">
-              <DepthPicker value={depth} onChange={onSelectDepth} />
-              <ViewModePicker value={viewMode} onChange={onSelectViewMode} />
-            </div>
-            {(currentDepthMeta || currentModeMeta) && (
-              <span className="depth-hint">
-                {[currentDepthMeta?.hint, currentModeMeta?.hint].filter(Boolean).join(' · ')}
-              </span>
-            )}
+            <DepthPicker value={depth} onChange={onSelectDepth} />
+            {currentDepthMeta && <span className="depth-hint">{currentDepthMeta.hint}</span>}
           </div>
 
-          {health && !health.connected && (
+          {provider === 'ollama' && providerMatchesHealth && !health.connected && (
             <div className="offline-banner" role="status">
               <p>
                 <strong>Ollama isn&apos;t running</strong> at <code>{health.baseUrl}</code>. Start it
-                with <code>ollama serve</code> (or open the Ollama app), then click retry.
+                with <code>ollama serve</code> (or open the Ollama app), or switch to OpenRouter in
+                the top right.
               </p>
               <button type="button" className="ghost-btn" onClick={onRefreshHealth}>
                 Check again
@@ -134,7 +138,7 @@ export function HomeView({
                 key={item}
                 type="button"
                 className="suggestion-chip"
-                disabled={health !== null && !health.connected}
+                disabled={providerMatchesHealth && !isConnected}
                 onClick={() => onSubmitTopic(item)}
               >
                 {item}

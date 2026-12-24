@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import type { ArticleInfo, MorselItem } from '../types';
+import type { AIProvider, ArticleInfo, MorselItem } from '../types';
 
 interface ChatMessage {
   id: string;
@@ -13,7 +13,9 @@ interface FollowUpDrawerProps {
   onClose: () => void;
   article: ArticleInfo;
   activeMorsel: MorselItem | null;
+  provider: AIProvider;
   selectedModel: string;
+  openRouterApiKey: string;
 }
 
 const MORSEL_STARTERS = [
@@ -33,7 +35,9 @@ export function FollowUpDrawer({
   onClose,
   article,
   activeMorsel,
+  provider,
   selectedModel,
+  openRouterApiKey,
 }: FollowUpDrawerProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -128,7 +132,9 @@ export function FollowUpDrawer({
             morselText: attachedMorsel?.text,
             morselIndex: attachedMorsel?.index,
             history,
+            provider,
             model: selectedModel || article.model,
+            apiKey: provider === 'openrouter' ? openRouterApiKey || undefined : undefined,
           }),
           signal: controller.signal,
         });
@@ -183,7 +189,7 @@ export function FollowUpDrawer({
         setIsStreaming(false);
       }
     },
-    [activeMorsel, article.model, article.pageid, isStreaming, messages, selectedModel, useMorselContext],
+    [activeMorsel, article.model, article.pageid, isStreaming, messages, openRouterApiKey, provider, selectedModel, useMorselContext],
   );
 
   const handleSubmit = (e: FormEvent) => {

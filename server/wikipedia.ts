@@ -1,5 +1,13 @@
 const WIKIPEDIA_API = 'https://en.wikipedia.org/w/api.php';
-const USER_AGENT = 'MorselLearningApp/1.0 (https://github.com/local/morsel; contact: local-dev@localhost) node-fetch';
+
+function getWikipediaUserAgent(): string {
+  const siteUrl =
+    process.env.OPENROUTER_SITE_URL?.trim() ||
+    (process.env.RAILWAY_PUBLIC_DOMAIN?.trim()
+      ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN.trim()}`
+      : 'https://github.com/morsel-app/morsel');
+  return `MorselLearningApp/1.0 (${siteUrl}) node-fetch`;
+}
 
 export interface ArticleAlternative {
   pageid: number;
@@ -70,11 +78,13 @@ async function wikiFetch(params: Record<string, string>, signal?: AbortSignal): 
     url.searchParams.set(key, value);
   }
 
+  const userAgent = getWikipediaUserAgent();
+
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await fetch(url, {
       headers: {
-        'User-Agent': USER_AGENT,
-        'Api-User-Agent': USER_AGENT,
+        'User-Agent': userAgent,
+        'Api-User-Agent': userAgent,
         Accept: 'application/json',
       },
       signal,

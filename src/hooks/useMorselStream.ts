@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  AIProvider,
   ArticleAlternative,
   ArticleInfo,
   LessonDepth,
@@ -7,6 +8,15 @@ import type {
   StreamError,
   StreamPhase,
 } from '../types';
+
+export interface StartLearningOptions {
+  topic: string;
+  provider: AIProvider;
+  model?: string;
+  apiKey?: string;
+  pageId?: number;
+  depth?: LessonDepth;
+}
 
 export interface UseMorselStreamResult {
   phase: StreamPhase;
@@ -16,7 +26,7 @@ export interface UseMorselStreamResult {
   relatedArticles: ArticleAlternative[];
   morsels: MorselItem[];
   error: StreamError | null;
-  startLearning: (topic: string, model?: string, pageId?: number, depth?: LessonDepth) => void;
+  startLearning: (options: StartLearningOptions) => void;
   reset: () => void;
 }
 
@@ -29,12 +39,12 @@ export function useMorselStream(): UseMorselStreamResult {
   const [morsels, setMorsels] = useState<MorselItem[]>([]);
   const [error, setError] = useState<StreamError | null>(null);
 
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const closeCurrent = useCallback(() => {
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
-      eventSourceRef.current = null;
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
     }
   }, []);
 
@@ -54,11 +64,15 @@ export function useMorselStream(): UseMorselStreamResult {
   }, [closeCurrent]);
 
   const startLearning = useCallback(
-    (nextTopic: string, model?: string, pageId?: number, depth: LessonDepth = 'medium') => {
+    (options: StartLearningOptions) => {
+      const { topic: nextTopic, provider, model, apiKey, pageId, depth = 'medium' } = options;
       const cleaned = nextTopic.trim();
       if (!cleaned && !pageId) return;
 
       closeCurrent();
+
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       setTopic(cleaned);
       setArticle(null);
@@ -68,100 +82,132 @@ export function useMorselStream(): UseMorselStreamResult {
       setPhase('searching');
       setStatusMessage('Finding the best Wikipedia article…');
 
-      const params = new URLSearchParams();
-      if (cleaned) params.set('topic', cleaned);
-      if (model) params.set('model', model);
-      if (pageId) params.set('pageid', String(pageId));
-      params.set('depth', depth);
+      void (async () => {
+        let finishedNormally = false;
 
-      const es = new EventSource(`/api/learn?${params.toString()}`);
-      eventSourceRef.current = es;
-
-      let finishedNormally = false;
-
-      es.addEventListener('status', (ev) => {
         try {
-          const data = JSON.parse((ev as MessageEvent).data) as { phase: StreamPhase; message: string };
-          setPhase(data.phase);
-          setStatusMessage(data.message);
-        } catch {
-          // ignore malformed status
-        }
-      });
-
-      es.addEventListener('article', (ev) => {
-        try {
-          const data = JSON.parse((ev as MessageEvent).data) as ArticleInfo;
-          setArticle(data);
-        } catch {
-          // ignore
-        }
-      });
-
-      es.addEventListener('related', (ev) => {
-        try {
-          const data = JSON.parse((ev as MessageEvent).data) as { articles?: ArticleAlternative[] };
-          if (Array.isArray(data.articles)) {
-            setRelatedArticles(data.articles);
-          }
-        } catch {
-          // ignore
-        }
-      });
-
-      es.addEventListener('morsel', (ev) => {
-        try {
-          const data = JSON.parse((ev as MessageEvent).data) as MorselItem;
-          setMorsels((prev) => {
-            if (prev.some((m) => m.index === data.index)) return prev;
-            return [...prev, data];
+          const res = await fetch('/api/learn', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              topic: cleaned || undefined,
+              pageid: pageId,
+              depth,
+              provider,
+              model: model || undefined,
+              apiKey: provider === 'openrouter' ? apiKey || undefined : undefined,
+            }),
+            signal: controller.signal,
           });
-        } catch {
-          // ignore
-        }
-      });
 
-      es.addEventListener('done', () => {
-        finishedNormally = true;
-        setPhase('done');
-        setStatusMessage('');
-        es.close();
-        if (eventSourceRef.current === es) {
-          eventSourceRef.current = null;
-        }
-      });
-
-      es.addEventListener('error', (ev) => {
-        // Custom server-sent error event includes data
-        const msgEvent = ev as MessageEvent;
-        if (typeof msgEvent.data === 'string' && msgEvent.data.length > 0) {
-          finishedNormally = true;
-          try {
-            const parsed = JSON.parse(msgEvent.data) as StreamError;
-            setError(parsed);
-          } catch {
-            setError({ code: 'SERVER_ERROR', message: 'Something went wrong while generating morsels.' });
+          if (!res.ok || !res.body) {
+            const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+            throw new Error(errBody?.error || `Request failed (${res.status})`);
           }
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          const processBlock = (block: string) => {
+            const eventMatch = block.match(/^event:\s*(.+)$/m);
+            const dataMatch = block.match(/^data:\s*(.+)$/m);
+            if (!eventMatch || !dataMatch) return;
+
+            const ev = eventMatch[1].trim();
+            const rawData = dataMatch[1];
+
+            if (ev === 'status') {
+              try {
+                const data = JSON.parse(rawData) as { phase: StreamPhase; message: string };
+                setPhase(data.phase);
+                setStatusMessage(data.message);
+              } catch {
+                // ignore malformed status
+              }
+            } else if (ev === 'article') {
+              try {
+                const data = JSON.parse(rawData) as ArticleInfo;
+                setArticle(data);
+              } catch {
+                // ignore
+              }
+            } else if (ev === 'related') {
+              try {
+                const data = JSON.parse(rawData) as { articles?: ArticleAlternative[] };
+                if (Array.isArray(data.articles)) {
+                  setRelatedArticles(data.articles);
+                }
+              } catch {
+                // ignore
+              }
+            } else if (ev === 'morsel') {
+              try {
+                const data = JSON.parse(rawData) as MorselItem;
+                setMorsels((prev) => {
+                  if (prev.some((m) => m.index === data.index)) return prev;
+                  return [...prev, data];
+                });
+              } catch {
+                // ignore
+              }
+            } else if (ev === 'done') {
+              finishedNormally = true;
+              setPhase('done');
+              setStatusMessage('');
+            } else if (ev === 'error') {
+              finishedNormally = true;
+              try {
+                const parsed = JSON.parse(rawData) as StreamError;
+                setError(parsed);
+              } catch {
+                setError({
+                  code: 'SERVER_ERROR',
+                  message: 'Something went wrong while generating morsels.',
+                });
+              }
+              setPhase('error');
+            }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split('\n\n');
+            buffer = blocks.pop() ?? '';
+
+            for (const block of blocks) {
+              if (block.trim()) processBlock(block);
+            }
+          }
+
+          if (buffer.trim()) {
+            processBlock(buffer);
+          }
+
+          if (!finishedNormally && !controller.signal.aborted) {
+            setError({
+              code: 'CONNECTION_LOST',
+              message: 'The stream ended unexpectedly. Please try again.',
+            });
+            setPhase('error');
+          }
+        } catch (err) {
+          if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            return;
+          }
+          const message =
+            err instanceof Error ? err.message : 'Lost connection to the server. Please try again.';
+          setError({ code: 'SERVER_ERROR', message });
           setPhase('error');
-          es.close();
-          if (eventSourceRef.current === es) {
-            eventSourceRef.current = null;
+        } finally {
+          if (abortRef.current === controller) {
+            abortRef.current = null;
           }
         }
-      });
-
-      es.onerror = () => {
-        if (finishedNormally) return;
-        es.close();
-        if (eventSourceRef.current === es) {
-          eventSourceRef.current = null;
-        }
-        setError({
-          code: 'CONNECTION_LOST',
-          message: 'Lost connection to the local server. Make sure the Morsel backend and Ollama are running.',
-        });
-        setPhase('error');
-      };
+      })();
     },
     [closeCurrent],
   );
