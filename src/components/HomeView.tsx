@@ -1,7 +1,8 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import type { LessonDepth, OllamaHealth } from '../types';
+import type { LessonDepth, OllamaHealth, ViewMode } from '../types';
 import { DEPTH_OPTIONS, DepthPicker } from './DepthPicker';
 import { ModelPicker } from './ModelPicker';
+import { VIEW_MODE_OPTIONS, ViewModePicker } from './ViewModePicker';
 
 const SUGGESTED_TOPICS = [
   'Octopus intelligence',
@@ -17,6 +18,8 @@ interface HomeViewProps {
   onSelectModel: (model: string) => void;
   depth: LessonDepth;
   onSelectDepth: (depth: LessonDepth) => void;
+  viewMode: ViewMode;
+  onSelectViewMode: (mode: ViewMode) => void;
   onRefreshHealth: () => void;
   onSubmitTopic: (topic: string) => void;
   theme: 'light' | 'dark';
@@ -29,6 +32,8 @@ export function HomeView({
   onSelectModel,
   depth,
   onSelectDepth,
+  viewMode,
+  onSelectViewMode,
   onRefreshHealth,
   onSubmitTopic,
   theme,
@@ -37,6 +42,7 @@ export function HomeView({
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const currentDepthMeta = DEPTH_OPTIONS.find((d) => d.value === depth);
+  const currentModeMeta = VIEW_MODE_OPTIONS.find((m) => m.value === viewMode);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -99,9 +105,14 @@ export function HomeView({
           </form>
 
           <div className="depth-row">
-            <DepthPicker value={depth} onChange={onSelectDepth} />
-            {currentDepthMeta && (
-              <span className="depth-hint">{currentDepthMeta.hint}</span>
+            <div className="home-controls-row">
+              <DepthPicker value={depth} onChange={onSelectDepth} />
+              <ViewModePicker value={viewMode} onChange={onSelectViewMode} />
+            </div>
+            {(currentDepthMeta || currentModeMeta) && (
+              <span className="depth-hint">
+                {[currentDepthMeta?.hint, currentModeMeta?.hint].filter(Boolean).join(' · ')}
+              </span>
             )}
           </div>
 

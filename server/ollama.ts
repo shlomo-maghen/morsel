@@ -503,11 +503,13 @@ export async function streamFollowUpFromOllama(options: StreamFollowUpOptions): 
 
   const recentHistory = history
     .filter((t) => (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.trim())
-    .slice(-8)
+    .slice(-12)
     .map((t) => ({ role: t.role, content: t.content.trim().slice(0, MAX_HISTORY_TURN_CHARS) }));
 
   const morselContext = morselText
-    ? `[Currently viewing morsel ${morselIndex !== undefined ? `#${morselIndex + 1}` : ''}: "${morselText}"]\n\n`
+    ? morselIndex !== undefined
+      ? `[Currently viewing morsel #${morselIndex + 1}: "${morselText}"]\n\n`
+      : `[Focusing on this specific sentence from the discussion: "${morselText}"]\n\n`
     : '';
   const currentUserMessage = `${morselContext}Question: ${question}\n\nKeep your answer crisp, clear, and easy to digest (typically 2 to 4 short sentences, or a brief paragraph when more detail is asked for).`;
 

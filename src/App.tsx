@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { HomeView } from './components/HomeView';
 import { MorselFeed } from './components/MorselFeed';
 import { useMorselStream } from './hooks/useMorselStream';
-import type { LessonDepth, OllamaHealth } from './types';
+import type { LessonDepth, OllamaHealth, ViewMode } from './types';
 
 function getInitialTheme(): 'light' | 'dark' {
   const stored = localStorage.getItem('morsel-theme');
@@ -16,12 +16,19 @@ function getInitialDepth(): LessonDepth {
   return 'medium';
 }
 
+function getInitialViewMode(): ViewMode {
+  const stored = localStorage.getItem('morsel-view-mode');
+  if (stored === 'feed' || stored === 'tree') return stored;
+  return 'feed';
+}
+
 export function App() {
   const [health, setHealth] = useState<OllamaHealth | null>(null);
   const [selectedModel, setSelectedModel] = useState<string>(
     () => localStorage.getItem('morsel-model') || '',
   );
   const [depth, setDepth] = useState<LessonDepth>(getInitialDepth);
+  const [viewMode, setViewMode] = useState<ViewMode>(getInitialViewMode);
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
 
   const stream = useMorselStream();
@@ -85,6 +92,11 @@ export function App() {
     }
   };
 
+  const handleSelectViewMode = (nextMode: ViewMode) => {
+    setViewMode(nextMode);
+    localStorage.setItem('morsel-view-mode', nextMode);
+  };
+
   const handleSubmitTopic = (topic: string) => {
     stream.startLearning(topic, selectedModel || undefined, undefined, depth);
   };
@@ -112,6 +124,8 @@ export function App() {
         onSelectModel={handleSelectModel}
         depth={depth}
         onSelectDepth={handleSelectDepth}
+        viewMode={viewMode}
+        onSelectViewMode={handleSelectViewMode}
         onRefreshHealth={fetchHealth}
         onSubmitTopic={handleSubmitTopic}
         theme={theme}
@@ -134,6 +148,8 @@ export function App() {
       onSelectModel={handleSelectModel}
       depth={depth}
       onSelectDepth={handleSelectDepth}
+      viewMode={viewMode}
+      onSelectViewMode={handleSelectViewMode}
       onRefreshHealth={fetchHealth}
       onBackHome={stream.reset}
       onSwitchArticle={handleSwitchArticle}

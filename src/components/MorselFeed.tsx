@@ -7,10 +7,14 @@ import type {
   OllamaHealth,
   StreamError,
   StreamPhase,
+  ViewMode,
 } from '../types';
+import { useQuestionTree } from '../hooks/useQuestionTree';
 import { DEPTH_OPTIONS, DepthPicker } from './DepthPicker';
 import { FollowUpDrawer } from './FollowUpDrawer';
 import { ModelPicker } from './ModelPicker';
+import { MorselTree } from './MorselTree';
+import { ViewModePicker } from './ViewModePicker';
 
 interface MorselFeedProps {
   topic: string;
@@ -25,6 +29,8 @@ interface MorselFeedProps {
   onSelectModel: (model: string) => void;
   depth: LessonDepth;
   onSelectDepth: (depth: LessonDepth) => void;
+  viewMode: ViewMode;
+  onSelectViewMode: (mode: ViewMode) => void;
   onRefreshHealth: () => void;
   onBackHome: () => void;
   onSwitchArticle: (pageId: number) => void;
@@ -58,6 +64,8 @@ export function MorselFeed({
   onSelectModel,
   depth,
   onSelectDepth,
+  viewMode,
+  onSelectViewMode,
   onRefreshHealth,
   onBackHome,
   onSwitchArticle,
@@ -74,6 +82,9 @@ export function MorselFeed({
   const [altMenuOpen, setAltMenuOpen] = useState(false);
   const [followUpOpen, setFollowUpOpen] = useState(false);
   const [nextQuery, setNextQuery] = useState('');
+  const [treeScrollProgress, setTreeScrollProgress] = useState(0);
+
+  const tree = useQuestionTree(article, selectedModel);
 
   const isStreaming = phase === 'searching' || phase === 'generating';
   const showPendingTail = isStreaming && morsels.length > 0;
@@ -83,6 +94,13 @@ export function MorselFeed({
 
   const safeArticleUrl = getSafeHttpsUrl(article?.url);
 
+  // Close follow-up drawer when switching to tree mode
+  useEffect(() => {
+    if (viewMode === 'tree') {
+      setFollowUpOpen(false);
+    }
+  }, [viewMode]);
+
   // Reset scroll position when a brand-new article/topic starts
   useEffect(() => {
     if (morsels.length === 0) {
@@ -90,6 +108,7 @@ export function MorselFeed({
       setHasScrolled(false);
       setAltMenuOpen(false);
       setFollowUpOpen(false);
+      setTreeScrollProgress(0);
       if (containerRef.current) {
         containerRef.current.scrollTop = 0;
       }
@@ -98,6 +117,7 @@ export function MorselFeed({
 
   // Track which slide is currently centered in the snap container
   useEffect(() => {
+    if (viewMode !== 'feed') return;
     const root = containerRef.current;
     if (!root || totalSlides === 0) return;
 
@@ -122,7 +142,7 @@ export function MorselFeed({
     }
 
     return () => observer.disconnect();
-  }, [totalSlides]);
+  }, [totalSlides, viewMode]);
 
   const scrollToSlide = useCallback(
     (index: number) => {
@@ -161,7 +181,7 @@ export function MorselFeed({
         return;
       }
 
-      if (followUpOpen) return;
+      if (followUpOpen || viewMode === 'tree') return;
 
       if (e.key === '?' && article) {
         e.preventDefault();
@@ -182,7 +202,7 @@ export function MorselFeed({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSlide, altMenuOpen, article, followUpOpen, onBackHome, scrollToSlide, totalSlides]);
+  }, [activeSlide, altMenuOpen, article, followUpOpen, onBackHome, scrollToSlide, totalSlides, viewMode]);
 
   const handleNextTopicSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -196,14 +216,18 @@ export function MorselFeed({
   const progressPercent =
     morsels.length === 0
       ? 0
-      : Math.min(100, ((Math.min(activeSlide + 1, morsels.length)) / morsels.length) * 100);
+      : viewMode === 'tree'
+        ? treeScrollProgress
+        : Math.min(100, ((Math.min(activeSlide + 1, morsels.length)) / morsels.length) * 100);
 
   const counterText =
     morsels.length === 0
       ? ''
-      : activeSlide >= morsels.length
-        ? `${morsels.length} / ${morsels.length}`
-        : `${String(activeSlide + 1).padStart(2, '0')} / ${isStreaming ? `${morsels.length}+` : String(morsels.length).padStart(2, '0')}`;
+      : viewMode === 'tree'
+        ? `${morsels.length}${isStreaming ? '+' : ''}`
+        : activeSlide >= morsels.length
+          ? `${morsels.length} / ${morsels.length}`
+          : `${String(activeSlide + 1).padStart(2, '0')} / ${isStreaming ? `${morsels.length}+` : String(morsels.length).padStart(2, '0')}`;
 
   return (
     <div className="reader-shell">
@@ -283,6 +307,7 @@ export function MorselFeed({
 
         <div className="top-bar__depth">
           <DepthPicker value={depth} onChange={onSelectDepth} compact />
+          <ViewModePicker value={viewMode} onChange={onSelectViewMode} compact />
         </div>
 
         <div className="top-bar__right">
@@ -337,8 +362,8 @@ export function MorselFeed({
         </main>
       )}
 
-      {/* Full-screen vertical snap-scroll feed */}
-      {morsels.length > 0 && (
+      {/* Full-screen vertical snap-scroll feed (Feed mode) */}
+      {morsels.length > 0 && viewMode === 'feed' && (
         <main
           ref={containerRef}
           className="morsel-feed"
@@ -475,6 +500,23 @@ export function MorselFeed({
         </main>
       )}
 
+      {/* All-sentences branching tree view (Tree mode) */}
+      {morsels.length > 0 && viewMode === 'tree' && (
+        <MorselTree
+          topic={topic}
+          phase={phase}
+          article={article}
+          safeArticleUrl={safeArticleUrl}
+          relatedArticles={relatedArticles}
+          morsels={morsels}
+          depth={depth}
+          tree={tree}
+          onSelectRelated={onSelectRelated}
+          onNewTopic={onNewTopic}
+          onScrollProgress={setTreeScrollProgress}
+        />
+      )}
+
       {/* Subtle mid-stream error toast if stream failed after emitting some morsels */}
       {phase === 'error' && morsels.length > 0 && error && (
         <div className="stream-error-toast" role="alert">
@@ -485,8 +527,8 @@ export function MorselFeed({
         </div>
       )}
 
-      {/* Floating follow-up question trigger */}
-      {article && morsels.length > 0 && (
+      {/* Floating follow-up question trigger (Feed mode only) */}
+      {viewMode === 'feed' && article && morsels.length > 0 && (
         <button
           type="button"
           className="ask-fab"
@@ -500,8 +542,8 @@ export function MorselFeed({
         </button>
       )}
 
-      {/* Subtle floating prev/next controls on desktop */}
-      {totalSlides > 1 && (
+      {/* Subtle floating prev/next controls on desktop (Feed mode only) */}
+      {viewMode === 'feed' && totalSlides > 1 && (
         <div className="nav-controls" aria-label="Slide navigation">
           <button
             type="button"
@@ -526,7 +568,7 @@ export function MorselFeed({
         </div>
       )}
 
-      {article && (
+      {viewMode === 'feed' && article && (
         <FollowUpDrawer
           open={followUpOpen}
           onClose={() => setFollowUpOpen(false)}

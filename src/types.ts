@@ -1,4 +1,24 @@
 export type LessonDepth = 'quick' | 'medium' | 'deep';
+export type ViewMode = 'feed' | 'tree';
+
+export interface TreeChatTurn {
+  id: string;
+  question: string;
+  rawAnswer: string;
+  isStreaming: boolean;
+  error: string | null;
+}
+
+export interface TreeQuestionBranch {
+  id: string;
+  parentSentenceId: string;
+  parentBranchId: string | null;
+  parentTurnId: string | null;
+  parentSentenceText: string;
+  rootMorselIndex?: number;
+  turns: TreeChatTurn[];
+  collapsed: boolean;
+}
 
 export interface OllamaHealth {
   connected: boolean;
